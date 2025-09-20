@@ -337,53 +337,69 @@ public class Patcher {
 
   private static String doesPatchApply(File repoPath, File patchesPath, String patch,
       boolean applyPatch, String alternateRoot, String patchesPathScript) {
-    String command = "git -C " + repoPath + " apply --check " + patch;
-    if (alternateRoot.length() > 0) {
-      command += " --directory=" + alternateRoot + "";
-    }
-    if (patch.contains("0001-LinuxIncrementals")) {
-      command += " --exclude=Makefile";
-    }
     try {
-      if ((Common.runCommand(command + " --reverse") != 0 || patch.contains("CVE-2024-41020")) && Common.runCommand(command) == 0) {
-        command = command.replaceAll(" --check", "");
-        System.out.println(
-            "\t\tPatch can apply successfully: " + logPretty(command, repoPath, patchesPath));
-        if (applyPatch) {
-          if (Common.runCommand(command) == 0) {
-            System.out.println(
-                "\t\t\tPatch applied successfully: " + logPretty(command, repoPath, patchesPath));
-          } else {
-            System.out.println("\t\t\tPatched failed to apply after being checked! "
-                + logPretty(command, repoPath, patchesPath));
-            return null;
-          }
-        }
-        if(gitMailbox && isGitPatch(patch)) {
-          command = command.replaceAll(" apply ", " am ");
-        }
+        // Normalize paths
+        String repoCanonical = repoPath.getCanonicalPath();
+        String patchCanonical = new File(patch).getCanonicalPath();
 
-        String patchCmd = "patch -r - --no-backup-if-mismatch --forward --ignore-whitespace --verbose -p1 < ";
-        String patchAuthor = "$(extract_patch_author " + patch + ")";
-        String patchDate = "$(extract_patch_date " + patch + ")";
-        String patchSubject = "$(extract_patch_subject " + patch + ")";
-        String patchName = "$(get_patch_name " + patch + ")";
+        // Build the git command
+        String command = "git -C " + repoCanonical + " apply --check " + patchCanonical;
 
-        command = "echo 'processing: " + patch + "'; " + command;
-        String fallBackPatch = "|| (git am --abort 2> /dev/null; " + patchCmd + patch + "&& git add -A && GIT_AUTHOR_DATE=\"" +  patchDate+ "\" git commit --author=\"" + patchAuthor + "\" -m \"" + patchSubject + "\") || exit 44";
-        command += fallBackPatch;
+	if (alternateRoot.length() > 0) {
+	  command += " --directory=" + alternateRoot + "";
+	}
+	if (patch.contains("0001-LinuxIncrementals")) {
+	  command += " --exclude=Makefile";
+	}
 
-        return command.replaceAll(" -C " + repoPath, "")
-            .replaceAll(ensureLeadingSlash(patchesPath.toString()), patchesPathScript);
+        int reverseResult = Common.runCommand(command + " --reverse");
+        int forwardResult = Common.runCommand(command);
+
+	// enable for DEBUGGING
+        //System.out.println("Final command: " + command);
+        //System.out.println("Repo canonical path: " + repoCanonical);
+        //System.out.println("Patch canonical path: " + patchCanonical);
+        //System.out.println("Reverse exit code = " + reverseResult);
+        //System.out.println("Forward exit code = " + forwardResult);
+
+        if ((reverseResult != 0 || patch.contains("CVE-2024-41020")) && forwardResult == 0) {
+	    command = command.replaceAll(" --check", "");
+	    System.out.println(
+		"\t\tPatch MIGHT apply (check was OK): " + patch);
+	    if (applyPatch) {
+	      if (Common.runCommand(command) == 0) {
+		System.out.println(
+		    "\t\t  |-- patch applied(!) successfully: " + patch);
+	      } else {
+		System.out.println("\t\t  |-- failed to apply after being checked!\n\t\t\t" + command);
+		return null;
+	      }
+	    }
+	    if(gitMailbox && isGitPatch(patch)) {
+	      command = command.replaceAll(" apply ", " am ");
+	    }
+
+	    String patchCmd = "patch -r - --no-backup-if-mismatch --forward --ignore-whitespace --verbose -p1 < ";
+	    String patchAuthor = "$(extract_patch_author " + patch + ")";
+	    String patchDate = "$(extract_patch_date " + patch + ")";
+	    String patchSubject = "$(extract_patch_subject " + patch + ")";
+	    String patchName = "$(get_patch_name " + patch + ")";
+
+	    command = "echo 'processing: " + patch + "'; " + command;
+	    String fallBackPatch = "|| (git am --abort 2> /dev/null; " + patchCmd + patch + "&& git add -A && GIT_AUTHOR_DATE=\"" +  patchDate+ "\" git commit --author=\"" + patchAuthor + "\" -m \"" + patchSubject + "\") || exit 44";
+	    command += fallBackPatch;
+
+	    return command.replaceAll(" -C " + repoPath, "")
+		.replaceAll(ensureLeadingSlash(patchesPath.toString()), patchesPathScript);
       } else {
-        System.out.println(
-            "\t\tPatch does not apply successfully: " + logPretty(command, repoPath, patchesPath));
-        if (!getModulePath(patch).equals("INVALID") && alternateRoot.equals("")) {
-          System.out.println("\t\t\tThis is a module patch, attempting to apply directly!");
-          String altRoot = getModulePath(patch);
-          return doesPatchApply(repoPath, patchesPath, patch, applyPatch, altRoot,
-              patchesPathScript);
-        }
+	    System.out.println(
+		"\t\tPatch does not apply successfully, skipping: " + patch);
+	    if (!getModulePath(patch).equals("INVALID") && alternateRoot.equals("")) {
+	      System.out.println("\t\t\tThis is a module patch, attempting to apply directly!");
+	      String altRoot = getModulePath(patch);
+	      return doesPatchApply(repoPath, patchesPath, patch, applyPatch, altRoot,
+		  patchesPathScript);
+	    }
       }
     } catch (Exception e) {
       e.printStackTrace();
