@@ -55,46 +55,60 @@ public class Common {
 	int extendedTimeout = 10;
 
 	while (attempts < maxAttempts) {
-	  Process process = Runtime.getRuntime().exec(command);
-	  ExecutorService executor = Executors.newSingleThreadExecutor();
-	  Future<?> future = executor.submit(() -> {
-	    try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-		 BufferedReader errorReader = new BufferedReader(new InputStreamReader(process.getErrorStream()))) {
-	      String line;
-	      while ((line = reader.readLine()) != null) {
-		System.out.println(line);
-	      }
-	      // Uncomment the following lines if you want to read error stream as well
-	      // while ((line = errorReader.readLine()) != null) {
-	      //   System.err.println(line);
-	      // }
-	    } catch (Exception e) {
-	      e.printStackTrace();
-	    }
-	  });
+	    Process process = Runtime.getRuntime().exec(command);
+	    ExecutorService executor = Executors.newFixedThreadPool(2);
 
-	  try {
-	    if (!process.waitFor(timeout, TimeUnit.SECONDS)) {
-	      process.destroy();
-	      throw new TimeoutException("Command timed out");
+	    // stdout reader
+	    executor.submit(() -> {
+		try (BufferedReader reader = new BufferedReader(
+			 new InputStreamReader(process.getInputStream()))) {
+		    String line;
+		    while ((line = reader.readLine()) != null) {
+			System.out.println(line);
+		    }
+		} catch (Exception e) {
+		    e.printStackTrace();
+		}
+	    });
+
+	    // stderr reader (required to avoid dead locks!)
+	    executor.submit(() -> {
+		try (BufferedReader reader = new BufferedReader(
+			 new InputStreamReader(process.getErrorStream()))) {
+		    String line;
+		    // Uncomment the following lines if you want to read error stream as well
+		    //while ((line = reader.readLine()) != null) {
+		    //    System.err.println(line);
+		    //}
+		} catch (Exception e) {
+		    e.printStackTrace();
+		}
+	    });
+
+	    try {
+		if (!process.waitFor(timeout, TimeUnit.SECONDS)) {
+		    process.destroy();
+		    throw new TimeoutException("Command timed out");
+		}
+		int exit = process.exitValue();
+		executor.shutdown();
+		executor.awaitTermination(5, TimeUnit.SECONDS);
+		return exit;
+	    } catch (TimeoutException e) {
+		attempts++;
+		timeout = extendedTimeout;
+		if (attempts >= maxAttempts) {
+		    process.destroy();
+		    throw e;
+		}
+	    } finally {
+		executor.shutdown();
+		if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
+		    executor.shutdownNow();
+		}
 	    }
-	    future.get();  // Ensure output is fully processed
-	    return process.exitValue();  // Command executed successfully
-	  } catch (TimeoutException e) {
-	    attempts++;
-	    timeout = extendedTimeout;  // Increase the timeout duration for the next attempt
-	    if (attempts >= maxAttempts) {
-	      process.destroy();
-	      throw e;  // Rethrow the exception if max attempts are reached
-	    }
-	  } finally {
-	    executor.shutdown();
-	    if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
-	      executor.shutdownNow();
-	    }
-	  }
 	}
-	return -1;  // This line should never be reached
+	return -1; // should never reach here
     }
 
     public static Version getKernelVersion(File kernelMakefile) {
