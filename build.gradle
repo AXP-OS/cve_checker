@@ -44,4 +44,4 @@ def getVersionGit() {
     }
     return versionGit
 }
-version = '0.9.5' + getVersionGit()
+version = '1.0.0' + getVersionGit()
