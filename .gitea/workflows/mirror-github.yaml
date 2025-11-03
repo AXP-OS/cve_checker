@@ -9,7 +9,7 @@
 # - sync otherwise
 ############################################################################################
 
-name: "Mirror repo to ${{ vars.SCND_MIRROR_ORG_NAME }}"
+name: "Mirror repo to GITHUB"
 run-name: Initiated by ${{ gitea.actor }}
 on:
   push:
